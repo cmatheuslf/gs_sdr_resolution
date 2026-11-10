@@ -1,8 +1,8 @@
 CXX      := g++
-CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -IClass -Iutils
+CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -IClass -Iutils -I/usr/include
 
-# Na Raspberry Pi, basta passar -liio que o sistema localiza a biblioteca automaticamente
-LDFLAGS  := -liio -lpthread
+# Aponta explicitamente para o diretório da libiio.so de 64 bits do Ubuntu
+LDFLAGS  := -L/usr/lib/x86_64-linux-gnu -liio -lpthread
 
 TARGET   := sdr_app
 SRCS     := gs_executioner.cpp \
@@ -20,7 +20,7 @@ OBJS     := gs_executioner.o \
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJS) $(LDFLAGS)
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
