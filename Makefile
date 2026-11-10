@@ -5,8 +5,17 @@ CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -IClass -Iutils
 LDFLAGS  := -liio -lpthread
 
 TARGET   := sdr_app
-SRCS     := gs_executioner.cpp Class/SDR_handler.cpp Class/BPSK_engine.cpp utils/utils.cpp
-OBJS     := gs_executioner.o Class/SDR_handler.o Class/BPSK_engine.o utils/utils.o
+SRCS     := gs_executioner.cpp \
+            Class/SDR_handler.cpp \
+            Class/BPSK_engine.cpp \
+            Class/rrc_filter.cpp \
+            utils/utils.cpp
+
+OBJS     := gs_executioner.o \
+            Class/SDR_handler.o \
+            Class/BPSK_engine.o \
+            Class/rrc_filter.o \
+            utils/utils.o
 
 all: $(TARGET)
 
