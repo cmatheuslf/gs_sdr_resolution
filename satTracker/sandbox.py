@@ -13,8 +13,8 @@ def main():
     style="{",
     datefmt="%Y-%m-%d %H:%M:%S",
     )
-    norad_id_iss = 25544 # ISS (ZARYA)
-    sat_tracker = SatTracker(norad_id_iss,LAT_DEG,LON_DEG)
+    norad_id_tevel2_1 = 63217 # TEVEL2-1 (436.400 MHz, BPSK 9600 bps)
+    sat_tracker = SatTracker(norad_id_tevel2_1, LAT_DEG, LON_DEG)
 
     while True:
         elev,azim = sat_tracker.update_sat_angles()

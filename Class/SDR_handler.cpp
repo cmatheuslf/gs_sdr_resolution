@@ -1,6 +1,7 @@
 #include "SDR_handler.hpp"
 #include <iostream>
 #include <cstring>
+#include <algorithm>
 
 extern "C" {
     #include <iio.h>
@@ -8,7 +9,7 @@ extern "C" {
 
 SDR_handler::SDR_handler(long long rx_freq, long long sample_rate, long long tx_freq)
     : rx_freq(rx_freq), tx_freq(tx_freq == 0 ? rx_freq : tx_freq), 
-      sample_rate(sample_rate), iq_samples(64000, std::complex<float>(0, 0)) {}
+      sample_rate(sample_rate) {}
 
 SDR_handler::~SDR_handler() {
     stop();
@@ -68,24 +69,25 @@ bool SDR_handler::configure() {
         iio_channel_attr_write_longlong(tx_lo, "frequency", tx_freq);
     }
 
-    // Taxa de amostragem
+    // Taxa de amostragem e filtro analogico de RF (200 kHz = minimo do AD9361, reduz ruido fora de banda)
     struct iio_channel *phy_chn_rx = iio_device_find_channel(phy, "voltage0", false);
     if (phy_chn_rx) {
         iio_channel_attr_write_longlong(phy_chn_rx, "sampling_frequency", sample_rate);
+        iio_channel_attr_write_longlong(phy_chn_rx, "rf_bandwidth", 200000);
     }
 
-    // Configura atenuacao de TX (0 dB = potencia maxima, -10 dB = moderada para loopback)
+    // Configura atenuacao de TX (0 dB = potencia maxima, -5 dB = boa potencia com margem de seguranca)
     struct iio_channel *tx_channel_phy = iio_device_find_channel(phy, "voltage0", true);
     if (tx_channel_phy) {
-        // -10000 mdB = -10 dB (nivel seguro para loopback com atenuador)
-        iio_channel_attr_write_longlong(tx_channel_phy, "hardwaregain", -12500);
+        // hardwaregain no ad9361-phy e em dB (faixa -89.75 a 0 dB)
+        iio_channel_attr_write_longlong(tx_channel_phy, "rf_bandwidth", 200000);
+        iio_channel_attr_write_longlong(tx_channel_phy, "hardwaregain", -5);
     }
 
-    // Configura ganho de RX para modo manual com ganho suficiente
+    // Configura ganho de RX com AGC automatico (slow_attack evita saturacao e otimiza SNR)
     struct iio_channel *rx_channel_phy = iio_device_find_channel(phy, "voltage0", false);
     if (rx_channel_phy) {
-        iio_channel_attr_write(rx_channel_phy, "gain_control_mode", "manual");
-        iio_channel_attr_write_longlong(rx_channel_phy, "hardwaregain", 13); // 30 dB de ganho
+        iio_channel_attr_write(rx_channel_phy, "gain_control_mode", "slow_attack");
     }
     // Canais RX (I e Q)
     struct iio_channel *rx_i = iio_device_find_channel(rx_dev, "voltage0", false);
@@ -107,9 +109,10 @@ bool SDR_handler::configure() {
     iio_channel_enable(tx_i);
     iio_channel_enable(tx_q);
 
-    // Buffer RX
-    size_t num_samples = 64000;
-    rx_buf = iio_device_create_buffer(rx_dev, num_samples, false);
+    // Buffer RX (60000 amostras = multiplo exato de 30 e 100 para decimacao sem perdas)
+    constexpr size_t RX_BUFFER_SAMPLES = 60000;
+    iio_device_set_kernel_buffers_count(rx_dev, 8);
+    rx_buf = iio_device_create_buffer(rx_dev, RX_BUFFER_SAMPLES, false);
     if (!rx_buf) {
         std::cerr << "Erro ao criar buffer de recepcao.\n";
         return false;
@@ -124,12 +127,12 @@ bool SDR_handler::transmit(const std::vector<std::complex<float>>& iq_samples, b
         return false;
     }
 
-    if (iq_samples.empty() || (iq_samples.size() % 2 != 0)) {
-        logging("Vetor invalido. Deve conter pares I e Q.", "ERROR");
+    if (iq_samples.empty()) {
+        logging("Vetor de transmissao vazio.", "ERROR");
         return false;
     }
 
-    size_t num_complex_samples = iq_samples.size() / 2;
+    size_t num_complex_samples = iq_samples.size();
 
     if (tx_buf) {
         iio_buffer_destroy(tx_buf);
@@ -142,9 +145,15 @@ bool SDR_handler::transmit(const std::vector<std::complex<float>>& iq_samples, b
         return false;
     }
 
-    // Copia o fluxo direto para o buffer DMA
+    // Converte complex<float> normalizado [-1.0, 1.0] para pares int16_t [I, Q] no buffer DMA
     int16_t *buf_ptr = static_cast<int16_t*>(iio_buffer_start(tx_buf));
-    std::memcpy(buf_ptr, iq_samples.data(), iq_samples.size() * sizeof(int16_t));
+    constexpr float TX_SCALE = 24000.0f;
+    for (size_t i = 0; i < num_complex_samples; ++i) {
+        float re = std::clamp(iq_samples[i].real(), -1.0f, 1.0f);
+        float im = std::clamp(iq_samples[i].imag(), -1.0f, 1.0f);
+        buf_ptr[2 * i]     = static_cast<int16_t>(re * TX_SCALE);
+        buf_ptr[2 * i + 1] = static_cast<int16_t>(im * TX_SCALE);
+    }
 
     ssize_t bytes_enviados = iio_buffer_push(tx_buf);
     if (bytes_enviados < 0) {
@@ -176,13 +185,20 @@ void SDR_handler::run() {
 
         int16_t *amostras = static_cast<int16_t*>(iio_buffer_start(rx_buf));
 
+        constexpr size_t RX_BUFFER_SAMPLES = 60000;
+        std::vector<std::complex<float>> block(RX_BUFFER_SAMPLES);
+        for (size_t i = 0; i < RX_BUFFER_SAMPLES; ++i) {
+            float i_val = static_cast<float>(amostras[2 * i]) / 32768.0f;
+            float q_val = static_cast<float>(amostras[2 * i + 1]) / 32768.0f;
+            block[i] = std::complex<float>(i_val, q_val);
+        }
+
         {
             std::lock_guard<std::mutex> lock(mtx);
-            for (size_t i = 0; i < 64000; ++i) {
-                float i_val = static_cast<float>(amostras[2 * i]) / 32768.0f;
-                float q_val = static_cast<float>(amostras[2 * i + 1]) / 32768.0f;
-                iq_samples[i] = std::complex<float>(i_val, q_val);
+            if (rx_queue.size() >= MAX_QUEUE_BLOCKS) {
+                rx_queue.pop_front(); // descarta o bloco mais antigo se a fila encher
             }
+            rx_queue.push_back(std::move(block));
             samples_ready.store(true);
         }
     }
@@ -194,8 +210,14 @@ void SDR_handler::stop() {
 
 std::vector<std::complex<float>> SDR_handler::get_samples() {
     std::lock_guard<std::mutex> lock(mtx);
-    samples_ready.store(false);
-    return iq_samples;
+    if (rx_queue.empty()) {
+        samples_ready.store(false);
+        return {};
+    }
+    std::vector<std::complex<float>> block = std::move(rx_queue.front());
+    rx_queue.pop_front();
+    samples_ready.store(!rx_queue.empty());
+    return block;
 }
 
 bool SDR_handler::is_samples_ready() const {

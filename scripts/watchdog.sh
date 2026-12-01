@@ -71,10 +71,9 @@ else
     log "ALERTA: Processo $TRACKER_PROC_NAME está inativo."
     
     # Só tenta iniciar se todas as checagens anteriores tiverem dado OK
-    if [ "$CAN_START" = false ]; then
-        nohup "$PYTHON_BIN" "$TRACKER_FILE" >> $PWD/scripts/log/tracker.log 2>&1 &
+    if [ "$CAN_START" = true ]; then
+        nohup "$PYTHON_BIN" "$TRACKER_FILE" >> "$PWD/scripts/log/tracker.log" 2>&1 &
         log "Processo iniciado com PID $!"
-        $PWD/scripts/start_gs.sh
     else
         log "AVISO: O tracker não foi iniciado devido aos erros identificados acima."
     fi

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <deque>
 #include <cstdint>
 #include <atomic>
 #include <mutex>
@@ -31,8 +32,9 @@ private:
 
 
 
-// Altere o tipo do buffer compartilhado para complexo:
-    std::vector<std::complex<float>> iq_samples;
+    // Fila FIFO thread-safe de blocos IQ recebidos do PlutoSDR
+    std::deque<std::vector<std::complex<float>>> rx_queue;
+    static constexpr size_t MAX_QUEUE_BLOCKS = 32;
     std::mutex mtx;
     std::atomic<bool> running{false};
     std::atomic<bool> samples_ready{false};

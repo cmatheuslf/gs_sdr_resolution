@@ -185,7 +185,7 @@ std::vector<uint8_t> BPSK_engine::demodulate(const std::vector<std::complex<floa
 
     // 5. Decodificação Diferencial opcional
     if (enable_diff_decoding && diff_dec) {
-        bits = diff_dec->process(bits);
+        bits = diff_dec->process_nrz_s(bits);
     }
 
     // 6. Sincronismo de Quadro por Código de Acesso opcional

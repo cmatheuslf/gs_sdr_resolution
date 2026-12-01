@@ -4,9 +4,9 @@ After=network.target
 
 [Service]
 Type=simple
-User=pi
+User=nascerrgs
 WorkingDirectory=/home/nascerrgs/GS
-ExecStart=/bin/bash /home/nascerrgs/GS/scripts/start_station.sh
+ExecStart=/bin/bash /home/nascerrgs/GS/scripts/start_gs.sh
 
 # Mantem o script rodando como processo principal
 Restart=always
